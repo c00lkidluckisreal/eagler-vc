@@ -22,7 +22,7 @@
   <div id="audio-container"></div>
 
   <script>
-    const ROOM_PREFIX = "myeaglerserver_vc_"; // Keep this unique to your server!
+    const ROOM_PREFIX = "myeaglerserver_vc_";
     const params = new URLSearchParams(window.location.search);
     const username = params.get("user");
     const onlineParam = params.get("online") || "";
@@ -60,11 +60,10 @@
           handleAudioStream(call);
         });
       } catch (err) {
-        document.getElementById("status").innerText = "Microphone access denied! Allow mic permissions in your browser.";
+        document.getElementById("status").innerText = "Mic Error (" + err.name + "): " + err.message;
       }
     };
 
-    // Toggle your own microphone on/off
     document.getElementById("selfMuteBtn").onclick = () => {
       if (!localStream) return;
       isSelfMuted = !isSelfMuted;
@@ -108,7 +107,6 @@
       const controls = document.createElement("div");
       controls.className = "controls";
 
-      // Volume Slider (0% to 100%)
       const slider = document.createElement("input");
       slider.type = "range";
       slider.min = "0";
@@ -116,7 +114,6 @@
       slider.step = "0.05";
       slider.value = "1";
 
-      // Individual Mute Button
       const muteBtn = document.createElement("button");
       muteBtn.innerText = "Mute";
 
