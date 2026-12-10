@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Eagler Server Voice Chat</title>
+  <script src="https://unpkg.com"></script>
+  <style>
+    body { font-family: sans-serif; background: #1e1e2e; color: #fff; text-align: center; padding: 40px; }
+    button { padding: 10px 20px; font-size: 15px; cursor: pointer; background: #4caf50; color: white; border: none; border-radius: 6px; margin: 4px; }
+    button.muted { background: #e53935; }
+    #users { margin: 20px auto; list-style: none; padding: 0; max-width: 420px; }
+    .user-card { background: #2a2a3c; padding: 12px 16px; border-radius: 8px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center; }
+    .controls { display: flex; align-items: center; gap: 8px; }
+    input[type="range"] { width: 90px; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <h2>Server Global Voice Chat</h2>
+  <p id="status">Click below to enable your mic and join.</p>
+  <button id="joinBtn">Join Voice Chat</button>
+  <button id="selfMuteBtn" style="display:none;">Mute My Mic</button>
+  <ul id="users"></ul>
+  <div id="audio-container"></div>
+
+  <script>
+    const ROOM_PREFIX = "myeaglerserver_vc_"; // Keep this unique to your server!
+    const params = new URLSearchParams(window.location.search);
+    const username = params.get("user");
+    const onlineParam = params.get("online") || "";
+    const onlinePlayers = onlineParam.split(",").filter(name => name && name !== username);
+
+    const connectedPeers = new Set();
+    let localStream = null;
+    let peer = null;
+    let isSelfMuted = false;
+
+    document.getElementById("joinBtn").onclick = async () => {
+      if (!username) {
+        document.getElementById("status").innerText = "Invalid link! Type /vc in-game to get your link.";
+        return;
+      }
+
+      try {
+        localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        document.getElementById("joinBtn").style.display = "none";
+        document.getElementById("selfMuteBtn").style.display = "inline-block";
+        document.getElementById("status").innerText = "Connected as " + username;
+
+        peer = new Peer(ROOM_PREFIX + username);
+
+        peer.on("open", () => {
+          addSelfUI(username);
+          onlinePlayers.forEach(targetUser => {
+            const call = peer.call(ROOM_PREFIX + targetUser, localStream);
+            if (call) handleAudioStream(call);
+          });
+        });
+
+        peer.on("call", (call) => {
+          call.answer(localStream);
+          handleAudioStream(call);
+        });
+      } catch (err) {
+        document.getElementById("status").innerText = "Microphone access denied! Allow mic permissions in your browser.";
+      }
+    };
+
+    // Toggle your own microphone on/off
+    document.getElementById("selfMuteBtn").onclick = () => {
+      if (!localStream) return;
+      isSelfMuted = !isSelfMuted;
+      localStream.getAudioTracks()[0].enabled = !isSelfMuted;
+      const btn = document.getElementById("selfMuteBtn");
+      btn.innerText = isSelfMuted ? "Unmute My Mic" : "Mute My Mic";
+      btn.classList.toggle("muted", isSelfMuted);
+    };
+
+    function handleAudioStream(call) {
+      const remoteName = call.peer.replace(ROOM_PREFIX, "");
+      if (connectedPeers.has(remoteName)) return;
+      connectedPeers.add(remoteName);
+
+      call.on("stream", (remoteStream) => {
+        const audio = document.createElement("audio");
+        audio.srcObject = remoteStream;
+        audio.autoplay = true;
+        document.getElementById("audio-container").appendChild(audio);
+        addRemoteUserUI(remoteName, audio);
+      });
+
+      call.on("close", () => removeUserUI(remoteName));
+    }
+
+    function addSelfUI(name) {
+      const li = document.createElement("li");
+      li.className = "user-card";
+      li.innerHTML = `<span>🎙️ <strong>${name}</strong> (You)</span>`;
+      document.getElementById("users").appendChild(li);
+    }
+
+    function addRemoteUserUI(name, audioElement) {
+      const li = document.createElement("li");
+      li.className = "user-card";
+      li.id = "user-" + name;
+
+      const label = document.createElement("span");
+      label.innerText = "🔊 " + name;
+
+      const controls = document.createElement("div");
+      controls.className = "controls";
+
+      // Volume Slider (0% to 100%)
+      const slider = document.createElement("input");
+      slider.type = "range";
+      slider.min = "0";
+      slider.max = "1";
+      slider.step = "0.05";
+      slider.value = "1";
+
+      // Individual Mute Button
+      const muteBtn = document.createElement("button");
+      muteBtn.innerText = "Mute";
+
+      slider.oninput = () => {
+        audioElement.volume = slider.value;
+        if (slider.value == 0) {
+          muteBtn.innerText = "Unmute";
+          muteBtn.classList.add("muted");
+        } else {
+          audioElement.muted = false;
+          muteBtn.innerText = "Mute";
+          muteBtn.classList.remove("muted");
+        }
+      };
+
+      muteBtn.onclick = () => {
+        audioElement.muted = !audioElement.muted;
+        muteBtn.innerText = audioElement.muted ? "Unmute" : "Mute";
+        muteBtn.classList.toggle("muted", audioElement.muted);
+      };
+
+      controls.appendChild(slider);
+      controls.appendChild(muteBtn);
+      li.appendChild(label);
+      li.appendChild(controls);
+      document.getElementById("users").appendChild(li);
+    }
+
+    function removeUserUI(name) {
+      connectedPeers.delete(name);
+      const el = document.getElementById("user-" + name);
+      if (el) el.remove();
+    }
+  </script>
+</body>
+</html>
