@@ -3,6 +3,7 @@
 <head>
   <title>Eagler Server Voice Chat</title>
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="/mqtt@5.10.1/dist/mqtt.min.js"></script>
   <style>
     body { font-family: sans-serif; background: #1e1e2e; color: #fff; text-align: center; padding: 40px; }
     button { padding: 10px 20px; font-size: 15px; cursor: pointer; background: #4caf50; color: white; border: none; border-radius: 6px; margin: 4px; }
@@ -25,13 +26,12 @@
   <div id="debug"></div>
 
   <script>
-    const ROOM_PREFIX = "myeaglerserver_vc_";
+    const ROOM_ID = "c00lkidluckisreal_eaglervc_room1";
     const params = new URLSearchParams(window.location.search);
-    const username = params.get("user");
-    const onlineParam = params.get("online") || "";
-    const onlinePlayers = onlineParam.split(",").filter(name => name && name !== username);
+    const username = params.get("user") || ("Player_" + Math.floor(Math.random() * 1000));
 
     const connectedPeers = new Set();
+    const callingPeers = new Set();
     let localStream = null;
     let peer = null;
     let isSelfMuted = false;
@@ -41,23 +41,17 @@
     }
 
     document.getElementById("joinBtn").onclick = async () => {
-      if (!username) {
-        document.getElementById("status").innerText = "Invalid link! Type /vc in-game to get your link.";
-        return;
-      }
-
       try {
         localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         document.getElementById("joinBtn").style.display = "none";
         document.getElementById("selfMuteBtn").style.display = "inline-block";
         document.getElementById("status").innerText = "Connected as " + username;
 
-        peer = new Peer(ROOM_PREFIX + username, {
+        peer = new Peer(ROOM_ID + "_" + username, {
           config: {
             iceServers: [
-              { urls: "stun:https://google.com" },
-              { urls: "stun:https://google.com" },
-              { urls: "stun:https://google.com" },
+              { urls: "stun:" + "stun.l." + "google.com:19302" },
+              { urls: "stun:" + "stun1.l." + "google.com:19302" },
               {
                 urls: "turn:openrelay.metered.ca:80",
                 username: "openrelayproject",
@@ -74,10 +68,7 @@
 
         peer.on("open", () => {
           addSelfUI(username);
-          onlinePlayers.forEach(targetUser => {
-            const call = peer.call(ROOM_PREFIX + targetUser, localStream);
-            if (call) handleAudioStream(call);
-          });
+          startRoomDiscovery();
         });
 
         peer.on("call", (call) => {
@@ -86,12 +77,46 @@
         });
 
         peer.on("error", (err) => {
-          logDebug("PeerJS notice: " + err.type);
+          logDebug("Peer notice: " + err.type);
         });
       } catch (err) {
         document.getElementById("status").innerText = "Error (" + err.name + "): " + err.message;
       }
     };
+
+    // Uses public WSS MQTT broker so everyone in the room discovers each other automatically
+    function startRoomDiscovery() {
+      const client = mqtt.connect("wss://broker.emqx.io:8084/mqtt");
+      const topic = "eaglervc/" + ROOM_ID;
+
+      client.on("connect", () => {
+        client.subscribe(topic);
+        logDebug("Room sync active — waiting for other players...");
+        // Announce presence immediately and every 3 seconds
+        client.publish(topic, JSON.stringify({ user: username }));
+        setInterval(() => {
+          client.publish(topic, JSON.stringify({ user: username }));
+        }, 3000);
+      });
+
+      client.on("message", (_t, payload) => {
+        try {
+          const data = JSON.parse(payload.toString());
+          const otherUser = data.user;
+          if (!otherUser || otherUser === username) return;
+          if (connectedPeers.has(otherUser) || callingPeers.has(otherUser)) return;
+
+          // Alphabetical tie-breaker so only one side initiates the call
+          if (username < otherUser) {
+            callingPeers.add(otherUser);
+            logDebug("Connecting to " + otherUser + "...");
+            const call = peer.call(ROOM_ID + "_" + otherUser, localStream);
+            if (call) handleAudioStream(call);
+            setTimeout(() => callingPeers.delete(otherUser), 6000);
+          }
+        } catch (e) {}
+      });
+    }
 
     document.getElementById("selfMuteBtn").onclick = () => {
       if (!localStream) return;
@@ -103,9 +128,11 @@
     };
 
     function handleAudioStream(call) {
-      const remoteName = call.peer.replace(ROOM_PREFIX, "");
+      const remoteName = call.peer.replace(ROOM_ID + "_", "");
       if (connectedPeers.has(remoteName)) return;
       connectedPeers.add(remoteName);
+      callingPeers.delete(remoteName);
+      logDebug("Voice linked with " + remoteName);
 
       call.on("stream", (remoteStream) => {
         const audio = document.createElement("audio");
@@ -114,9 +141,8 @@
         audio.playsInline = true;
         document.getElementById("audio-container").appendChild(audio);
 
-        // Explicitly force audio playback to bypass browser autoplay blocks
         audio.play().catch(() => {
-          logDebug("Click anywhere on the page to unmute browser audio!");
+          logDebug("Click anywhere on the page to unmute audio!");
           document.body.onclick = () => audio.play();
         });
 
@@ -127,7 +153,6 @@
       call.on("close", () => removeUserUI(remoteName));
     }
 
-    // Lights up the player's card green when audio is actually flowing
     function monitorSpeaking(stream, cardElement) {
       try {
         const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
